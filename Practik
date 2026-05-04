@@ -1,0 +1,165 @@
+import pygame
+import sqlite3
+import random
+import sys
+
+
+# --- БД Менеджер (без изменений) ---
+class DBManager:
+    def __init__(self):
+        self.conn = sqlite3.connect("game_results.db")
+        self.cursor = self.conn.cursor()
+        self.cursor.execute('CREATE TABLE IF NOT EXISTS tops (name TEXT, score INTEGER)')
+        self.conn.commit()
+
+    def save(self, name, score):
+        self.cursor.execute("INSERT INTO tops VALUES (?, ?)", (name, score))
+        self.conn.commit()
+
+    def get_top(self):
+        return self.cursor.execute("SELECT name, score FROM tops ORDER BY score DESC LIMIT 5").fetchall()
+
+
+# --- Класс Игрока ---
+class Player(pygame.sprite.Sprite):
+    def __init__(self):
+        super().__init__()
+        self.image = pygame.Surface((30, 30))
+        self.image.fill((0, 255, 100))  # Ярко-зеленый
+        self.rect = self.image.get_rect(center=(400, 300))
+        self.score = 0
+
+    def update(self):
+        keys = pygame.key.get_pressed()
+        if keys[pygame.K_LEFT] and self.rect.left > 0: self.rect.x -= 5
+        if keys[pygame.K_RIGHT] and self.rect.right < 800: self.rect.x += 5
+        if keys[pygame.K_UP] and self.rect.top > 0: self.rect.y -= 5
+        if keys[pygame.K_DOWN] and self.rect.bottom < 600: self.rect.y += 5
+
+
+# --- Класс Врага (Красные квадраты) ---
+class Enemy(pygame.sprite.Sprite):
+    def __init__(self):
+        super().__init__()
+        self.image = pygame.Surface((25, 25))
+        self.image.fill((255, 50, 50))
+        self.rect = self.image.get_rect(x=random.randint(0, 775), y=-50)
+        self.speed = random.randint(3, 7)
+
+    def update(self):
+        self.rect.y += self.speed
+        if self.rect.top > 600:
+            self.rect.y = -50
+            self.rect.x = random.randint(0, 775)
+
+
+# --- Класс Еды (Желтые монетки) ---
+class Food(pygame.sprite.Sprite):
+    def __init__(self):
+        super().__init__()
+        self.image = pygame.Surface((15, 15))
+        self.image.fill((255, 255, 0))
+        self.rect = self.image.get_rect(x=random.randint(50, 750), y=random.randint(50, 550))
+
+
+# --- Основной класс Игры ---
+class Game:
+    def __init__(self):
+        pygame.init()
+        self.screen = pygame.display.set_mode((800, 600))
+        self.clock = pygame.time.Clock()
+        self.db = DBManager()
+        self.font = pygame.font.SysFont("Arial", 24)
+
+        self.all_sprites = pygame.sprite.Group()
+        self.enemies = pygame.sprite.Group()
+        self.foods = pygame.sprite.Group()
+
+        self.player = Player()
+        self.all_sprites.add(self.player)
+
+        for _ in range(6):  # Создаем 6 врагов
+            e = Enemy()
+            self.all_sprites.add(e)
+            self.enemies.add(e)
+
+        for _ in range(5):  # Создаем 5 единиц еды
+            f = Food()
+            self.all_sprites.add(f)
+            self.foods.add(f)
+
+    def start(self):
+        nickname = self.input_name()
+        running = True
+        while running:
+            self.screen.fill((20, 20, 30))
+
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT: running = False
+
+            self.all_sprites.update()
+
+            # Сбор еды
+            hits = pygame.sprite.spritecollide(self.player, self.foods, True)
+            for hit in hits:
+                self.player.score += 10
+                new_food = Food()
+                self.all_sprites.add(new_food)
+                self.foods.add(new_food)
+
+            # Столкновение с врагом (Проигрыш)
+            if pygame.sprite.spritecollide(self.player, self.enemies, False):
+                self.end_game(nickname, "ВЫ ПРОИГРАЛИ!")
+                return
+
+            # Условие победы
+            if self.player.score >= 100:
+                self.end_game(nickname, "ПОБЕДА! ВЫ ЧЕМПИОН!")
+                return
+
+            self.all_sprites.draw(self.screen)
+            score_txt = self.font.render(f"Очки: {self.player.score}", True, (255, 255, 255))
+            self.screen.blit(score_txt, (10, 10))
+
+            pygame.display.flip()
+            self.clock.tick(60)
+
+    def input_name(self):
+        name = ""
+        done = False
+        while not done:
+            self.screen.fill((50, 50, 50))
+            txt = self.font.render(f"Введите ник и нажмите Enter: {name}", True, (255, 255, 0))
+            self.screen.blit(txt, (200, 250))
+            pygame.display.flip()
+            for event in pygame.event.get():
+                if event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_RETURN and name:
+                        done = True
+                    elif event.key == pygame.K_BACKSPACE:
+                        name = name[:-1]
+                    else:
+                        name += event.unicode
+                if event.type == pygame.QUIT: pygame.quit(); sys.exit()
+        return name
+
+    def end_game(self, name, msg):
+        self.db.save(name, self.player.score)
+        top = self.db.get_top()
+
+        while True:
+            self.screen.fill((0, 0, 0))
+            self.screen.blit(self.font.render(msg, True, (255, 0, 0)), (320, 50))
+            self.screen.blit(self.font.render("ТОП-5 ИГРОКОВ:", True, (255, 255, 255)), (320, 150))
+
+            for i, res in enumerate(top):
+                txt = self.font.render(f"{i + 1}. {res[0]} - {res[1]}", True, (0, 255, 0))
+                self.screen.blit(txt, (320, 200 + i * 30))
+
+            pygame.display.flip()
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT: pygame.quit(); sys.exit()
+
+
+if __name__ == "__main__":
+    Game().start()
